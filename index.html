@@ -22,7 +22,7 @@ const PROMPT='Extract every MCQ on this page in order. Keep Hindi and English te
 function shrink(file){return new Promise(r=>{const i=new Image();i.onload=()=>{const s=Math.min(1,1800/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);r(c.toDataURL('image/jpeg',0.85).split(',')[1])};i.src=URL.createObjectURL(file)})}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function readPage(b64,note){for(let t=0;t<6;t++){
-const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+L('key'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:PROMPT}]}],generationConfig:{responseMimeType:'application/json',temperature:0}})});
+const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+L('key'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:PROMPT}]}],generationConfig:{responseMimeType:'application/json',temperature:0}})});
 if(res.status==429||res.status>=500){note('Waiting for free limit, retry '+(t+1)+'...');await wait(15000*(t+1));continue}
 const j=await res.json();if(!j.candidates)throw new Error(j.error?j.error.message:'No answer');
 const x=j.candidates[0].content.parts[0].text;return JSON.parse(x.slice(x.indexOf('{'),x.lastIndexOf('}')+1))}
