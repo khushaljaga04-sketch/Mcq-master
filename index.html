@@ -27,32 +27,55 @@ if(res.status==429||res.status>=500){note('Waiting for free limit, retry '+(t+1)
 const j=await res.json();if(!j.candidates)throw new Error(j.error?j.error.message:'No answer');
 const x=j.candidates[0].content.parts[0].text;return JSON.parse(x.slice(x.indexOf('{'),x.lastIndexOf('}')+1))}
 throw new Error('Limit reached, try again later')}
+const st=document.createElement('style');st.textContent='.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid #2a3060;cursor:pointer}.pill{padding:3px 10px;border-radius:99px;font-size:13px;background:#2a3060}.pg{background:var(--ok)}.pr{background:var(--bad)}.sm{font-size:14px;margin-top:6px}';document.head.appendChild(st);
+const TX={hi:{sub:'फ़ोटो से सवाल, बोलकर टेस्ट, और रिवीजन',quiz:'क्विज़',from:'इस सवाल नंबर से शुरू करें',all:'सारे सवाल क्रम से',wrong:'सिर्फ़ गलत वाले',old:'7 दिन से नहीं किए',hands:'हैंड्स-फ़्री वॉइस',start:'शुरू करें',addp:'फ़ोटो जोड़ें (कितनी भी)',setname:'सेट का नाम, जैसे मॉडल पेपर 2025',read:'फ़ोटो पढ़ें',hist:'हिस्ट्री',none:'अभी कुछ नहीं',key:'जेमिनाई एपीआई की',save:'सेव',saved:'सेव हो गया',speak:'बोलकर जवाब दें',stop:'रोकें',next:'अगला',ok:'सही',bad:'गलत',corr:'सही जवाब',book:'किताब में जवाब',ai:'एआई को लगता है',keepb:'किताब वाला रखें',useai:'एआई वाला मानें',done:'टेस्ट पूरा हुआ',score:'स्कोर',home:'होम',noq:'इस चुनाव में कोई सवाल नहीं',needs:'सेट का नाम और फ़ोटो चाहिए',nokey:'पहले चाबी सेव करें',q:'सवाल',tot:'कुल',dn:'किए',ew:'कभी गलत',due:'रिवीजन बाकी',again:'गलत सवाल दोबारा करें',del:'यह सेट हटाएं',sure:'पक्का हटाना है?',unk:'इसका जवाब पता नहीं चला',unclear:'समझ नहीं आया, फिर बोलिए',nov:'इस ब्राउज़र में वॉइस नहीं चलता',prog:'फ़ोटो',stopped:'यहाँ रुका',saved2:'पढ़ी हुई फ़ोटो सेव हैं',total:'कुल सवाल',pw:'गलत वाले करें'},en:{sub:'Questions from photos, spoken tests, revision',quiz:'Quiz',from:'Start from question no',all:'All questions in order',wrong:'Only the wrong ones',old:'Not practised for 7+ days',hands:'Hands-free voice',start:'Start',addp:'Add photos (any number)',setname:'Set name e.g. Model Paper 2025',read:'Read photos',hist:'History',none:'Nothing yet',key:'Gemini API key',save:'Save',saved:'Saved',speak:'Speak answer',stop:'Stop',next:'Next',ok:'Correct',bad:'Wrong',corr:'Correct answer',book:'Book says',ai:'AI thinks',keepb:'Keep the book answer',useai:'Use the AI answer',done:'Test finished',score:'Score',home:'Home',noq:'No questions for this choice',needs:'Set name and photos needed',nokey:'Save your key first',q:'Question',tot:'Total',dn:'Done',ew:'Ever wrong',due:'Due for revision',again:'Redo wrong questions',del:'Delete this set',sure:'Really delete?',unk:'Answer not known',unclear:'Did not catch that, please say again',nov:'Voice is not supported here',prog:'Photo',stopped:'Stopped at',saved2:'Photos already read are saved',total:'Total questions',pw:'Practise wrong ones'}};
+let lang=L('lang')||'hi';const T=k=>TX[lang][k];
+const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const LET='ABCDEFGH';let Q=[],qi=0,cur='',vm=0,sc=0,tok=0,rec=null,W=[],NM=[];
 const sp=t=>new Promise(r=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=/[\u0900-\u097F]/.test(t)?'hi-IN':'en-IN';u.onend=r;u.onerror=r;speechSynthesis.speak(u)});
-const LET='ABCDEFGH';let Q=[],qi=0,cur='',vm=0;
-function ans(q,s){const k=db.sets[s].key[q.n];if(q.a!=null)return q.a;if(k)return LET.indexOf(String(k).toUpperCase());return q.ai}
-function home(){vm=0;speechSynthesis.cancel();const names=Object.keys(db.sets);
-const stats=names.map(n=>{const ks=Object.keys(db.hist).filter(k=>k.startsWith(n+'|'));const w=ks.filter(k=>db.hist[k].w>0).length;return `<div>${n}: ${db.sets[n].qs.length} questions, ${ks.length} attempted, ${w} ever wrong</div>`}).join('');
-app.innerHTML=`<div class=card><b>Settings</b><br><input id=key placeholder='Gemini API key' value='${L('key')||''}'><button onclick="S('key',$('key').value);alert('Saved')">Save key</button></div>
-<div class=card><b>Add photos (any number)</b><br><input id=sn placeholder='Set name e.g. Model Paper 2025' list=sl><datalist id=sl>${names.map(n=>`<option value='${n}'>`).join('')}</datalist><br><input type=file id=ph accept='image/*' multiple><br><button onclick=imp()>Read photos</button><div id=st></div></div>
-<div class=card><b>Quiz</b><br><select id=qs>${names.map(n=>`<option value='${n}'>${n}</option>`).join('')}</select><br>Start from question no: <input id=from type=number value=1 style='width:80px'><br><select id=mode><option value=all>All questions in order</option><option value=wrong>Only ones I got wrong</option><option value=old>Not practised for 7+ days</option></select><br><button onclick=start()>Start</button></div>
-<div class=card><b>History</b>${stats||'<div>Nothing yet</div>'}</div>`}
-async function imp(){const n=$('sn').value.trim(),fs=[...$('ph').files];if(!n||!fs.length)return alert('Set name and photos needed');if(!L('key'))return alert('Save your API key first');const s=db.sets[n]=db.sets[n]||{qs:[],key:{}};
-for(let i=0;i<fs.length;i++){$('st').textContent='Reading photo '+(i+1)+' of '+fs.length;try{const r=await readPage(await shrink(fs[i]),m=>{$('st').textContent=m});(r.qs||[]).forEach(q=>{s.qs=s.qs.filter(x=>x.n!==q.n);s.qs.push(q)});Object.assign(s.key,r.key||{});save()}catch(e){$('st').textContent='Error on photo '+(i+1)+': '+e.message;return}}
-s.qs.sort((a,b)=>a.n-b.n);save();home();alert('Done. Total questions: '+s.qs.length)}
-function start(){cur=$('qs').value;const f=+$('from').value||0,m=$('mode').value,week=7*864e5;
-Q=db.sets[cur].qs.filter(q=>{const h=db.hist[cur+'|'+q.n];if(q.n<f)return false;if(m=='wrong')return h&&h.w>0;if(m=='old')return h&&Date.now()-h.last>week;return true}).map(q=>({...q,done:0}));
-if(!Q.length)return alert('No questions for this choice');qi=0;vm=0;show()}
-function show(){if(qi>=Q.length){app.innerHTML='<h3>Finished</h3><button onclick=home()>Home</button>';return sp('टेस्ट पूरा हुआ')}
-const q=Q[qi];app.innerHTML=`<div>${qi+1} / ${Q.length}</div><h3>${q.n}. ${q.q}</h3>`+q.o.map((o,i)=>`<button class=o id=o${i} onclick=pick(${i})>${LET[i]}. ${o}</button>`).join('')+`<div id=fb></div><button onclick=mic()>🎤 Speak answer</button><button onclick=home()>Stop</button>`;
-return sp(q.q+'. '+q.o.map((o,i)=>LET[i]+'. '+o).join('. '))}
-function pick(i){const q=Q[qi];if(q.done)return;q.done=1;speechSynthesis.cancel();const c=ans(q,cur),k=cur+'|'+q.n,h=db.hist[k]=db.hist[k]||{r:0,w:0},ok=i==c;ok?h.r++:h.w++;h.last=Date.now();save();
-if($('o'+c))$('o'+c).className='o ok';if(!ok)$('o'+i).className='o bad';
-let m=ok?'सही':'गलत। सही जवाब '+LET[c]+', '+q.o[c];
-if(q.a!=null&&q.ai!=null&&q.a!=q.ai)m+='। ध्यान दें, किताब में जवाब '+LET[q.a]+' है, पर एआई को '+LET[q.ai]+' लगता है';
-$('fb').innerHTML=`<p>${m}</p><button onclick='qi++;show()'>Next</button>`;
-sp(m).then(()=>{if(vm){qi++;show().then(mic)}})}
-function mic(){if(qi>=Q.length)return;vm=1;const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return alert('Voice not supported in this browser');const r=new R();r.lang='hi-IN';
-const M={a:0,'ए':0,'एक':0,'1':0,one:0,b:1,'बी':1,'दो':1,'2':1,two:1,c:2,'सी':2,'तीन':2,'3':2,three:2,d:3,'डी':3,'चार':3,'4':3,four:3};
-r.onresult=e=>{const t=e.results[0][0].transcript.toLowerCase();let i=-1;for(const w of t.split(/\s+/)){if(w in M){i=M[w];break}}if(i>=0&&i<Q[qi].o.length)pick(i);else sp('समझ नहीं आया, फिर बोलिए').then(mic)};r.onerror=()=>{};r.start()}
+function stopAll(){tok++;speechSynthesis.cancel();if(rec){const r=rec;rec=null;try{r.abort()}catch(e){}}}
+function bookAns(q,s){if(q.a!=null&&q.a>=0&&q.a<q.o.length)return q.a;const k=db.sets[s].key[q.n];if(k){const x=LET.indexOf(String(k).trim().toUpperCase().charAt(0));if(x>=0&&x<q.o.length)return x}return -1}
+function ans(q,s){if(q.fix!=null)return q.fix;const b=bookAns(q,s);if(b>=0)return b;return(q.ai!=null&&q.ai>=0&&q.ai<q.o.length)?q.ai:-1}
+function setLang(v){lang=v;S('lang',v);home()}
+function saveKey(){S('key',$('key').value.trim());alert(T('saved'))}
+function home(){stopAll();vm=0;NM=Object.keys(db.sets);const week=7*864e5;
+const stats=NM.map((n,i)=>{const qs=db.sets[n].qs,hs=qs.map(q=>db.hist[n+'|'+q.n]).filter(Boolean),w=hs.filter(h=>h.w>0).length,due=hs.filter(h=>Date.now()-h.last>week).length,p=qs.length?Math.round(hs.length/qs.length*100):0;
+return `<div class=row onclick=detail(${i})><div style='flex:1'><b>${esc(n)}</b><div class=m>${T('tot')} ${qs.length} · ${T('dn')} ${hs.length} · ${T('ew')} ${w} · ${T('due')} ${due}</div><div class=bar style='margin-top:6px'><i style='width:${p}%'></i></div></div><span>›</span></div>`}).join('');
+app.innerHTML=`<h1>MCQ Trainer</h1><div class=m>${T('sub')}</div>
+<div class=card><button class=g onclick=setLang('hi')>हिंदी</button><button class=g onclick=setLang('en')>English</button></div>
+<div class=card><b>${T('quiz')}</b><select id=qs>${NM.map((n,i)=>`<option value=${i}>${esc(n)}</option>`).join('')}</select>${T('from')}<input id=from type=number value=1><select id=mode><option value=all>${T('all')}</option><option value=wrong>${T('wrong')}</option><option value=old>${T('old')}</option></select><label class=m><input type=checkbox id=hf style='width:auto'> ${T('hands')}</label><br><button onclick=start()>${T('start')}</button></div>
+<div class=card><b>${T('addp')}</b><input id=sn placeholder='${T('setname')}' list=sl><datalist id=sl>${NM.map(n=>`<option value='${esc(n).replace(/'/g,'&#39;')}'>`).join('')}</datalist><input type=file id=ph accept='image/*' multiple><button onclick=imp()>${T('read')}</button><div id=st class=m></div></div>
+<div class=card><b>${T('hist')}</b>${stats||`<div class=m>${T('none')}</div>`}</div>
+<div class=card><b>${T('key')}</b><input id=key type=password placeholder='aistudio.google.com' value='${esc(L('key')||'')}'><button class=g onclick=saveKey()>${T('save')}</button></div>`}
+async function imp(){const n=$('sn').value.trim(),fs=[...$('ph').files];if(!n||!fs.length)return alert(T('needs'));if(!L('key'))return alert(T('nokey'));const s=db.sets[n]=db.sets[n]||{qs:[],key:{}};
+for(let i=0;i<fs.length;i++){const p=T('prog')+' '+(i+1)+'/'+fs.length+': ';$('st').textContent=p;try{const r=await readPage(await shrink(fs[i]),m=>{$('st').textContent=p+m});(r.qs||[]).forEach(q=>{if(!q||!Array.isArray(q.o))return;s.qs=s.qs.filter(x=>x.n!==q.n);s.qs.push(q)});Object.assign(s.key,r.key||{});s.qs.sort((a,b)=>a.n-b.n);save()}catch(e){$('st').textContent=T('stopped')+' '+(i+1)+': '+e.message+'. '+T('saved2');return}}
+home();alert(T('total')+': '+s.qs.length)}
+function detail(i){const n=NM[i],s=db.sets[n];const rows=s.qs.map(q=>{const h=db.hist[n+'|'+q.n],a=ans(q,n),tag=!h?'<span class=pill>–</span>':h.w>0?`<span class='pill pr'>✗ ${h.w}</span>`:`<span class='pill pg'>✓ ${h.r}</span>`;
+return `<div class=row><div style='flex:1'><b>${q.n}.</b> ${esc(String(q.q).slice(0,90))}<div class='m sm'>${a>=0?LET[a]+'. '+esc(q.o[a]):'?'}${h?' · '+new Date(h.last).toLocaleDateString():''}</div></div>${tag}</div>`}).join('');
+app.innerHTML=`<button class=g onclick=home()>‹ ${T('home')}</button><h1>${esc(n)}</h1><button onclick=go(${i},'wrong')>${T('pw')}</button><button onclick=go(${i},'all')>${T('start')}</button><div class=card>${rows}</div><button class=g onclick=delSet(${i})>${T('del')}</button>`}
+function go(i,m){startQ(NM[i],1,m,0)}
+function delSet(i){const n=NM[i];if(!confirm(T('sure')))return;delete db.sets[n];Object.keys(db.hist).forEach(k=>{if(k.startsWith(n+'|'))delete db.hist[k]});save();home()}
+function start(){if(!NM.length)return alert(T('noq'));startQ(NM[+$('qs').value],+$('from').value||0,$('mode').value,$('hf').checked)}
+function startQ(n,f,m,hf){cur=n;const week=7*864e5;Q=db.sets[n].qs.filter(q=>{const h=db.hist[n+'|'+q.n];if(q.n<f)return false;if(m=='wrong')return h&&h.w>0;if(m=='old')return h&&Date.now()-h.last>week;return true}).map(q=>({...q,done:0}));if(!Q.length)return alert(T('noq'));qi=0;sc=0;W=[];vm=hf?1:0;show()}
+function quit(){vm=0;stopAll();home()}
+function retry(){Q=W.map(q=>({...q,done:0}));qi=0;sc=0;W=[];show()}
+function nx(){qi++;show()}
+function show(){stopAll();if(qi>=Q.length){const w=W.length;app.innerHTML=`<div class=card><h1>${T('done')}</h1><div class=q>${T('score')}: ${sc} / ${Q.length}</div>${w?`<button onclick=retry()>${T('again')} (${w})</button>`:''}<button class=g onclick=home()>${T('home')}</button></div>`;sp(T('done')+'. '+sc+' / '+Q.length);return}
+const q=Q[qi],my=++tok;
+app.innerHTML=`<div class=bar><i style='width:${qi/Q.length*100}%'></i></div><div class=m style='margin-top:8px'>${T('q')} ${qi+1}/${Q.length} (${q.n})</div><div class='card q'>${esc(q.q)}</div>`+q.o.map((o,i)=>`<button class=o id=o${i} onclick=pick(${i})>${LET[i]}. ${esc(o)}</button>`).join('')+`<div id=fb></div><button class=g onclick=mic()>🎤 ${T('speak')}</button><button class=g onclick=quit()>${T('stop')}</button>`;
+sp(q.q+'. '+q.o.map((o,i)=>LET[i]+'. '+o).join('. ')).then(()=>{if(vm&&my==tok&&!Q[qi].done)mic()})}
+function pick(i){const q=Q[qi];if(!q||q.done)return;q.done=1;stopAll();const my=++tok,c=ans(q,cur),k=cur+'|'+q.n;let m;
+if(c<0){m=T('unk')}else{const ok=i==c,h=db.hist[k]=db.hist[k]||{r:0,w:0};ok?(h.r++,sc++):(h.w++,W.push(q));h.last=Date.now();save();if($('o'+c))$('o'+c).className='o ok';if(!ok)$('o'+i).className='o bad';m=ok?T('ok'):T('bad')+'। '+T('corr')+' '+LET[c]+', '+q.o[c]}
+const b=bookAns(q,cur);let mm=0;if(b>=0&&q.ai!=null&&q.ai>=0&&q.ai<q.o.length&&q.ai!=b&&q.fix==null){mm=1;m+='। '+T('book')+' '+LET[b]+'. '+T('ai')+' '+LET[q.ai]}
+let h2=`<div class=card>${esc(m)}</div>`;if(mm)h2+=`<button class=g onclick=fixAns(${b})>${T('keepb')}</button><button class=g onclick=fixAns(${q.ai})>${T('useai')}</button>`;
+h2+=`<button onclick=nx()>${T('next')}</button>`;$('fb').innerHTML=h2;
+sp(m).then(()=>{if(vm&&my==tok){qi++;show()}})}
+function fixAns(x){const q=Q[qi];q.fix=x;const o=db.sets[cur].qs.find(z=>z.n==q.n);if(o)o.fix=x;save();alert(T('saved'))}
+function mic(){if(qi>=Q.length||Q[qi].done)return;const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return alert(T('nov'));vm=1;if(rec){try{rec.abort()}catch(e){}}const r=new R(),my=tok;rec=r;r.lang=lang=='hi'?'hi-IN':'en-IN';let got=0;
+const M={a:0,'ए':0,'एक':0,'1':0,one:0,'पहला':0,b:1,'बी':1,bee:1,'दो':1,'2':1,two:1,'दूसरा':1,c:2,'सी':2,see:2,'तीन':2,'3':2,three:2,'तीसरा':2,d:3,'डी':3,'चार':3,'4':3,four:3,'चौथा':3};
+r.onresult=e=>{got=1;const t=e.results[0][0].transcript.toLowerCase();let i=-1;for(const w of t.split(/\s+/)){const x=w.replace(/[.,।]/g,'');if(x in M){i=M[x];break}}if(i>=0&&i<Q[qi].o.length)pick(i);else sp(T('unclear')).then(()=>{if(vm&&my==tok)mic()})};
+r.onerror=e=>{if(e.error=='not-allowed'||e.error=='service-not-allowed'){vm=0;alert(T('nov'))}};
+r.onend=()=>{if(!got&&vm&&rec===r&&my==tok&&!Q[qi].done)setTimeout(()=>{if(rec===r&&my==tok)mic()},400)};
+try{r.start()}catch(e){}}
 home();
 </script></body></html>
