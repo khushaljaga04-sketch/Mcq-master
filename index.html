@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0f1226">
 <title>MCQ Master</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
 <style>
 :root{--card:#1a1f3d;--ac:#7c5cff;--ac2:#00d4ff;--ok:#16a34a;--bad:#dc2626;--tx:#eef0ff;--mut:#9aa3c7}
 *{box-sizing:border-box}
@@ -69,6 +71,7 @@ async function migrate(){
 const valid=(q,x)=>Number.isInteger(x)&&x>=0&&x<q.o.length;
 function bookAns(q,s){
   if(valid(q,q.a))return q.a;
+  if(q.gen||q.mk)return -1;
   const k=s.key[q.n];
   if(k!=null){const c=String(k).replace(/[^A-Za-z0-9]/g,'').toUpperCase();const x=/^\d/.test(c)?Number(c)-1:LET.indexOf(c[0]);if(valid(q,x))return x}
   return -1;
@@ -119,7 +122,7 @@ function mic(){
     if(w!=null)pick(WORDS[w]);
     else say(t('समझ नहीं आया, फिर बोलिए','Please say again')).then(()=>{if(my==tok)mic()});
   };
-  r.onerror=e=>{if(e.error=='not-allowed'||e.error=='service-not-allowed'){hands=false;put('hands',false);alert(t('माइक की इजाज़त दें','Allow the microphone'))}};
+  r.onerror=e=>{if(e.error=='network'){hands=false;got=true;const f=$('fb');if(f&&it.done==null)f.innerHTML=`<div class="m">${t('बिना नेट के बोलकर जवाब नहीं चल रहा। बटन दबाकर जवाब दें।','Voice answer needs internet. Tap an option.')}</div>`}else if(e.error=='not-allowed'||e.error=='service-not-allowed'){hands=false;put('hands',false);alert(t('माइक की इजाज़त दें','Allow the microphone'))}};
   r.onend=()=>{if(!got&&hands&&rec===r&&my==tok)setTimeout(()=>{if(rec===r&&my==tok)mic()},500)};
   try{r.start()}catch(e){}
 }
@@ -170,10 +173,13 @@ async function restore(f){
 }
 
 /* ---------- reading photos ---------- */
-function prompt_(gen){
+function prompt_(gen,tail){
   return 'Read this book page. Return ONLY JSON: {"qs":[{"n":13,"q":"question","o":["opt1","opt2"],"a":null,"ai":0,"gen":false}],"key":{}}. '+
   'Extract every printed MCQ in order, keeping Hindi/English text exactly as printed. n is the printed question number, o the options without labels. '+
   'a is the 0-based index ONLY if the correct answer is printed or marked on the page, else null. ai is the 0-based index you work out yourself as correct. '+
+  'If a question is printed WITHOUT options (question only, or question with its answer), still include it: write 4 options yourself, keep the printed n, set mk true; a = index of the printed answer if one is printed, else null; ai = index you believe is correct. '+
+  'If the last question on the page is cut off (options or text continue on the next page), leave it out of qs and put its printed text, with its number, in "tail". '+
+  (tail?'The previous page ended with this unfinished question: '+JSON.stringify(tail)+'. If this page continues it, join both parts and include it. ':'')+
   'If the page has an answer key, put entries like {"13":"B"} in key. '+
   (gen?'If the page has NO MCQs and NO answer key but has study material, create important exam-style MCQs with 4 options using only facts on the page, with gen true, a = correct index, ai = same, n = 1,2,3...':'Do not invent questions.');
 }
@@ -186,12 +192,12 @@ function shrink(file){
   });
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-async function readPage(b64,gen,note){
+async function readPage(b64,gen,tail,note){
   let why='';
   for(let i=0;i<5;i++){
     try{
       const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(get('model','gemini-3.5-flash-lite'))+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':get('key','')},
-        body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:prompt_(gen)}]}],generationConfig:{temperature:0,responseMimeType:'application/json'}})});
+        body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:prompt_(gen,tail)}]}],generationConfig:{temperature:0,responseMimeType:'application/json'}})});
       const j=await res.json();
       if(!res.ok){why=j.error?j.error.message:res.status;if(res.status!=429&&res.status<500){const e=new Error(why);e.fatal=true;throw e}}
       else{
@@ -207,9 +213,10 @@ const norm=s=>String(s).toLowerCase().replace(/\s+/g,'');
 function merge(s,r){
   for(const x of r.qs||[]){
     if(!x||!x.q||!Array.isArray(x.o)||x.o.length<2)continue;
-    const old=s.qs.find(q=>norm(q.q)==norm(x.q)&&norm(q.o.join())==norm(x.o.join()));
+    const old=s.qs.find(q=>norm(q.q)==norm(x.q)&&(x.mk||q.mk||norm(q.o.join())==norm(x.o.join())));
+    if(old&&x.mk)continue;
     const num=v=>v==null||v===''?null:Number(v);
-    const q={n:Number(x.n)||s.qs.length+1,q:String(x.q),o:x.o.map(String),a:num(x.a),ai:num(x.ai),gen:!!x.gen};
+    const q={n:Number(x.n)||s.qs.length+1,q:String(x.q),o:x.o.map(String),a:num(x.a),ai:num(x.ai),gen:!!x.gen,mk:!!x.mk};
     if(q.gen&&!old)q.n=s.qs.reduce((m,z)=>Math.max(m,z.n),0)+1;
     if(old)Object.assign(old,q,{n:old.n});else s.qs.push({...q,id:newId(),h:null});
   }
@@ -219,8 +226,10 @@ function merge(s,r){
 function note(m){status=m;const el=$('st');if(el)el.textContent=m}
 async function imp(){
   if(busy)return alert(t('अभी पढ़ना चल रहा है','Already reading'));
-  const name=$('sn').value.trim(), files=[...$('ph').files], gen=$('gen').checked;
+  const typed=$('sn').value.trim().replace(/\s+/g,' '), nk=v=>v.normalize().trim().replace(/\s+/g,' ').toLowerCase();
+  const name=Object.keys(SETS).find(n=>nk(n)==nk(typed))||typed, files=[...$('ph').files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})), gen=$('gen').checked;
   if(!name||!files.length)return alert(t('सेट का नाम और फ़ोटो चाहिए','Set name and photos needed'));
+  if(!navigator.onLine)return alert(t('फ़ोटो पढ़ने के लिए इंटरनेट चाहिए','Internet is needed to read photos'));
   if(!get('key',''))return alert(t('पहले नीचे चाबी सेव करें','Save your key first'));
   const s=SETS[name]||(SETS[name]=newSet(name));
   busy=true; let failed=0, last='';
@@ -229,7 +238,7 @@ async function imp(){
       const f=files[i], sig=f.name+'|'+f.size, p=t('फ़ोटो ','Photo ')+(i+1)+'/'+files.length+': ';
       if(s.files.includes(sig))continue;
       note(p+t('पढ़ रहा है...','reading...'));
-      try{merge(s,await readPage(await shrink(f),gen,m=>note(p+m)));s.files.push(sig);await saveSet(s)}
+      try{const r=await readPage(await shrink(f),gen,s.tail,m=>note(p+m));merge(s,r);s.tail=String(r.tail||'');s.files.push(sig);await saveSet(s)}
       catch(e){failed++;last=e.message;if(e.fatal)break}
     }
   }finally{busy=false}
@@ -298,7 +307,7 @@ function show(){
   }
   keepPlace();
   const {q,s}=Q[qi], my=tok;
-  app.innerHTML=`<div class="m">${t('सवाल','Question')} ${qi+1}/${Q.length} · ${esc(s.name)} · no. ${q.n}${q.gen?' · '+t('AI का बनाया','made by AI'):''}</div><div class="bar"><i style="width:${qi/Q.length*100}%"></i></div>
+  app.innerHTML=`<div class="m">${t('सवाल','Question')} ${qi+1}/${Q.length} · ${esc(s.name)} · no. ${q.n}${q.gen?' · '+t('AI का बनाया','made by AI'):q.mk?' · '+t('ऑप्शन AI के','options by AI'):''}</div><div class="bar"><i style="width:${qi/Q.length*100}%"></i></div>
   <div class="card q">${esc(q.q)}</div>${q.o.map((o,i)=>`<button class="o" id="o${i}" onclick="pick(${i})">${LET[i]}. ${esc(o)}</button>`).join('')}<div id="fb"></div>
   <button class="g" onclick="mic()">🎤 ${t('बोलें','Speak')}</button><button class="g" onclick="repeat()">🔊 ${t('फिर सुनें','Repeat')}</button><button class="g" onclick="next()">${t('अगला','Next')}</button><button class="g" onclick="home()">${t('रोकें','Stop')}</button>`;
   say(q.q+'। '+q.o.map((o,i)=>LET[i]+'. '+o).join('। ')).then(()=>{if(hands&&my==tok)mic()});
@@ -332,6 +341,7 @@ async function setFix(j){
   alert(t('सही जवाब सेव हुआ: ','Saved answer: ')+LET[j]);
 }
 
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 (async()=>{
   try{await openDB();await migrate();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();home()}
   catch(e){app.textContent='Error: '+e.message}
