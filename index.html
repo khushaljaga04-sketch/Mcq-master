@@ -1,81 +1,341 @@
-<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MCQ Trainer</title>
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1226">
+<title>MCQ Master</title>
 <style>
-:root{--bg:#0f1226;--card:#1a1f3d;--ac:#7c5cff;--ac2:#00d4ff;--ok:#22c55e;--bad:#ef4444;--tx:#eef0ff;--mut:#9aa3c7}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:radial-gradient(circle at top,#1d2150,#0f1226 60%);color:var(--tx);min-height:100vh}
+:root{--card:#1a1f3d;--ac:#7c5cff;--ac2:#00d4ff;--ok:#16a34a;--bad:#dc2626;--tx:#eef0ff;--mut:#9aa3c7}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#0f1226;color:var(--tx);min-height:100vh}
 #app{max-width:720px;margin:auto;padding:16px}
-h1{background:linear-gradient(90deg,var(--ac),var(--ac2));-webkit-background-clip:text;color:transparent;margin:8px 0}
-.card{background:var(--card);border-radius:18px;padding:16px;margin:14px 0;box-shadow:0 8px 30px #0006}
-button{border:0;border-radius:14px;padding:13px 18px;margin:5px 4px 5px 0;font-size:16px;color:#fff;background:linear-gradient(135deg,var(--ac),#5b8cff);cursor:pointer}
+h1{color:var(--ac2);margin:8px 0;font-size:26px}
+.card{background:var(--card);border-radius:18px;padding:16px;margin:14px 0}
+button{border:0;border-radius:14px;padding:13px 16px;margin:5px 4px 5px 0;font-size:16px;color:#fff;background:linear-gradient(135deg,var(--ac),#3b82f6);cursor:pointer}
 button.g{background:#2a3060}
-.o{display:block;width:100%;text-align:left;background:#252b57;margin:8px 0;padding:15px;transition:.2s}
-.ok{background:var(--ok)!important}.bad{background:var(--bad)!important}
+button.w{display:block;width:100%}
+.o{display:block;width:100%;text-align:left;background:#252b57;margin:8px 0}
+.ok{background:var(--ok)}.bad{background:var(--bad)}
 input,select{width:100%;padding:12px;border-radius:12px;border:1px solid #3a4180;background:#11152e;color:#fff;font-size:16px;margin:6px 0}
-.bar{height:8px;background:#2a3060;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),var(--ac2))}
-.q{font-size:20px;line-height:1.5;margin:14px 0}.m{color:var(--mut);font-size:14px}
-</style></head><body>
-<div id='app'></div>
+.bar{height:8px;background:#2a3060;border-radius:9px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ac2)}
+.q{font-size:19px;line-height:1.5}
+.m{color:var(--mut);font-size:14px;line-height:1.5}
+.row{padding:12px 0;border-bottom:1px solid #2a3060}
+</style>
+</head>
+<body>
+<div id="app">Loading...</div>
 <script>
-const L=k=>JSON.parse(localStorage.getItem(k)||'null'),S=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
-let db=L('db')||{sets:{},hist:{}};const save=()=>S('db',db);
-const $=id=>document.getElementById(id),app=$('app');
-const PROMPT='Extract every MCQ on this page in order. Keep Hindi and English text exactly as printed. Return ONLY JSON like {"qs":[{"n":13,"q":"question","o":["option1","option2"],"a":null,"ai":0}],"key":{}}. n is the question number. o is the options without A/B labels. a is the 0-based index of the correct answer if it is printed next to the question, else null. ai is the 0-based index you believe is correct. If the page is an answer key, put pairs like {"13":"B"} in key, else key is {}.';
-function shrink(file){return new Promise(r=>{const i=new Image();i.onload=()=>{const s=Math.min(1,1800/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);r(c.toDataURL('image/jpeg',0.85).split(',')[1])};i.src=URL.createObjectURL(file)})}
+const $=id=>document.getElementById(id), app=$('app');
+const get=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
+const put=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const LET='ABCDEFGH', DAY=864e5, GAP=[1,3,7,15,30,60];
+let lang=get('lang','hi');
+const t=(hi,en)=>lang=='hi'?hi:en;
+
+/* ---------- storage (IndexedDB) ---------- */
+let idb, SETS={};
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function openDB(){
+  const r=indexedDB.open('mcqmaster',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('sets',{keyPath:'name'});
+  idb=await req(r);
+  for(const s of await req(idb.transaction('sets').objectStore('sets').getAll())) SETS[s.name]=s;
+}
+function saveSet(s){
+  return new Promise((ok,no)=>{const x=idb.transaction('sets','readwrite');x.objectStore('sets').put(s);x.oncomplete=ok;x.onerror=x.onabort=()=>{alert(t('सेव नहीं हुआ, फ़ोन में जगह देखें','Could not save, check phone storage'));no(x.error)}});
+}
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const newSet=name=>({name,qs:[],key:{},files:[],pos:null});
+async function migrate(){
+  const old=get('db',null);
+  if(!old||!old.sets||get('moved',0))return;
+  for(const name in old.sets){
+    if(SETS[name])continue;
+    const s=newSet(name); s.key=old.sets[name].key||{};
+    for(const q of old.sets[name].qs||[]){
+      const h=(old.hist||{})[name+'|'+q.n];
+      s.qs.push({...q,id:newId(),h:h?{r:h.r,w:h.w,last:h.last,box:0,due:h.last+DAY,bad:h.w>0,streak:0}:null});
+    }
+    SETS[name]=s; await saveSet(s);
+  }
+  put('moved',1);
+}
+
+/* ---------- answers and revision ---------- */
+const valid=(q,x)=>Number.isInteger(x)&&x>=0&&x<q.o.length;
+function bookAns(q,s){
+  if(valid(q,q.a))return q.a;
+  const k=s.key[q.n];
+  if(k!=null){const c=String(k).replace(/[^A-Za-z0-9]/g,'').toUpperCase();const x=/^\d/.test(c)?Number(c)-1:LET.indexOf(c[0]);if(valid(q,x))return x}
+  return -1;
+}
+function ans(q,s){
+  if(valid(q,q.fix))return q.fix;
+  const b=bookAns(q,s); if(b>=0)return b;
+  return valid(q,q.ai)?q.ai:-1;
+}
+function record(q,ok){
+  const h=q.h||{r:0,w:0,box:0,bad:false,streak:0};
+  h.last=Date.now();
+  if(ok){h.r++;h.streak++;h.box=Math.min(h.box+1,GAP.length);if(h.streak>=2)h.bad=false}
+  else{h.w++;h.streak=0;h.box=0;h.bad=true}
+  h.due=h.last+GAP[Math.max(h.box-1,0)]*DAY;
+  q.h=h;
+}
+const isBad=q=>!!(q.h&&q.h.bad);
+const isDue=q=>!!(q.h&&q.h.due<=Date.now());
+function collect(names,test){
+  const out=[];
+  for(const n of names)for(const q of SETS[n].qs)if(test(q))out.push({s:SETS[n],q});
+  return out;
+}
+
+/* ---------- speech ---------- */
+let rec=null, tok=0, hands=get('hands',false);
+function stopAll(){tok++;if(window.speechSynthesis)speechSynthesis.cancel();if(rec){const r=rec;rec=null;try{r.abort()}catch(e){}}}
+function say(text){
+  return new Promise(done=>{
+    if(!window.speechSynthesis)return done();
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang=/[\u0900-\u097F]/.test(text)?'hi-IN':'en-IN';
+    u.onend=u.onerror=done; speechSynthesis.speak(u);
+  });
+}
+const WORDS={a:0,'ए':0,'ऐ':0,'एक':0,'1':0,one:0,'पहला':0,b:1,'बी':1,bee:1,'दो':1,'2':1,two:1,'दूसरा':1,c:2,'सी':2,see:2,'तीन':2,'3':2,three:2,'तीसरा':2,d:3,'डी':3,'चार':3,'4':3,four:3,'चौथा':3,e:4,'ई':4,'पांच':4,'5':4,five:4};
+function mic(){
+  const it=Q[qi]; if(!it||it.done!=null)return;
+  const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!R)return alert(t('इस ब्राउज़र में वॉइस नहीं चलता, Chrome में खोलें','Voice is not supported, open in Chrome'));
+  if(rec){const old=rec;rec=null;try{old.abort()}catch(e){}}
+  const r=new R(), my=tok; let got=false; rec=r; r.lang=lang=='hi'?'hi-IN':'en-IN';
+  r.onresult=e=>{
+    got=true;
+    const words=e.results[0][0].transcript.toLowerCase().split(/\s+/).map(w=>w.replace(/[.,।?]/g,''));
+    const w=words.find(w=>w in WORDS&&WORDS[w]<it.q.o.length);
+    if(w!=null)pick(WORDS[w]);
+    else say(t('समझ नहीं आया, फिर बोलिए','Please say again')).then(()=>{if(my==tok)mic()});
+  };
+  r.onerror=e=>{if(e.error=='not-allowed'||e.error=='service-not-allowed'){hands=false;put('hands',false);alert(t('माइक की इजाज़त दें','Allow the microphone'))}};
+  r.onend=()=>{if(!got&&hands&&rec===r&&my==tok)setTimeout(()=>{if(rec===r&&my==tok)mic()},500)};
+  try{r.start()}catch(e){}
+}
+
+/* ---------- home ---------- */
+let NM=[], busy=false, status='';
+function home(){
+  stopAll(); NM=Object.keys(SETS);
+  const wrong=collect(NM,isBad).length, due=collect(NM,isDue).length;
+  const sets=NM.map((n,i)=>{const s=SETS[n],done=s.qs.filter(q=>q.h).length,w=s.qs.filter(isBad).length,p=s.qs.length?done/s.qs.length*100:0;
+    return `<div class="row" onclick="detail(${i})"><b>${esc(n)}</b> ›<div class="m">${t('कुल','Total')} ${s.qs.length} · ${t('किए','Done')} ${done} · ${t('गलत','Wrong')} ${w}</div><div class="bar"><i style="width:${p}%"></i></div></div>`}).join('');
+  app.innerHTML=`<h1>MCQ Master</h1>
+  <button class="g" onclick="setLang('hi')">हिंदी</button><button class="g" onclick="setLang('en')">English</button>
+  <div class="card"><b>${t('रिवीजन','Revision')}</b>
+    <button class="w" onclick="startAll('due')">${t('आज का रिवीजन','Due today')} (${due})</button>
+    <button class="w" onclick="startAll('wrong')">${t('गलत सवालों का टेस्ट','Test wrong questions')} (${wrong})</button>
+    <button class="w g" onclick="wrongList()">${t('गलत सवालों की हिस्ट्री','Wrong question history')}</button></div>
+  <div class="card"><b>${t('मेरे सेट और हिस्ट्री','My sets and history')}</b>${sets||`<div class="m">${t('अभी कुछ नहीं। नीचे फ़ोटो जोड़ें।','Nothing yet. Add photos below.')}</div>`}</div>
+  <div class="card"><b>${t('फ़ोटो जोड़ें (कितनी भी)','Add photos (any number)')}</b>
+    <div class="m">${t('हर मॉडल पेपर या चैप्टर का अलग सेट बनाएँ। आंसर की वाले पन्ने भी उसी सेट में डालें।','Make one set per paper or chapter. Add its answer key pages to the same set.')}</div>
+    <input id="sn" list="sl" placeholder="${t('सेट का नाम','Set name')}"><datalist id="sl">${NM.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+    <input id="ph" type="file" accept="image/*" multiple>
+    <label class="m"><input id="gen" type="checkbox" checked style="width:auto"> ${t('पढ़ने वाले पन्नों से भी MCQ बनाओ','Also make MCQs from theory pages')}</label><br>
+    <button onclick="imp()">${t('फ़ोटो पढ़ें','Read photos')}</button><div id="st" class="m">${esc(status)}</div></div>
+  <div class="card"><b>${t('सेटिंग','Settings')}</b>
+    <input id="key" type="password" placeholder="Gemini API key" value="${esc(get('key',''))}">
+    <div class="m">${t('मॉडल का नाम','Model name')}</div><input id="model" value="${esc(get('model','gemini-3.5-flash-lite'))}">
+    <button class="g" onclick="saveSettings()">${t('सेव','Save')}</button>
+    <button class="g" onclick="backup()">${t('बैकअप डाउनलोड','Download backup')}</button>
+    <div class="m">${t('बैकअप वापस लाएँ','Restore backup')}</div><input type="file" accept=".json" onchange="restore(this.files[0])"></div>`;
+}
+function setLang(v){lang=v;put('lang',v);home()}
+function saveSettings(){put('key',$('key').value.trim());put('model',$('model').value.trim()||'gemini-3.5-flash-lite');alert(t('सेव हो गया','Saved'))}
+function backup(){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(SETS)],{type:'application/json'}));
+  a.download='mcq-backup.json';a.click();
+}
+async function restore(f){
+  if(!f)return;
+  try{
+    const data=JSON.parse(await f.text()), list=Object.values(data);
+    if(!list.every(s=>s&&typeof s.name=='string'&&Array.isArray(s.qs)))throw 0;
+    if(!confirm(t('इसी नाम के सेट बदल जाएँगे। आगे बढ़ें?','Sets with the same name will be replaced. Continue?')))return;
+    for(const s of list){SETS[s.name]={...newSet(s.name),...s};await saveSet(SETS[s.name])}
+    home();
+  }catch(e){alert(t('बैकअप फ़ाइल सही नहीं है','Invalid backup file'))}
+}
+
+/* ---------- reading photos ---------- */
+function prompt_(gen){
+  return 'Read this book page. Return ONLY JSON: {"qs":[{"n":13,"q":"question","o":["opt1","opt2"],"a":null,"ai":0,"gen":false}],"key":{}}. '+
+  'Extract every printed MCQ in order, keeping Hindi/English text exactly as printed. n is the printed question number, o the options without labels. '+
+  'a is the 0-based index ONLY if the correct answer is printed or marked on the page, else null. ai is the 0-based index you work out yourself as correct. '+
+  'If the page has an answer key, put entries like {"13":"B"} in key. '+
+  (gen?'If the page has NO MCQs and NO answer key but has study material, create important exam-style MCQs with 4 options using only facts on the page, with gen true, a = correct index, ai = same, n = 1,2,3...':'Do not invent questions.');
+}
+function shrink(file){
+  return new Promise((ok,no)=>{
+    const i=new Image(), url=URL.createObjectURL(file);
+    i.onload=()=>{const k=Math.min(1,1800/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};
+    i.onerror=()=>no(new Error('Image could not be opened'));
+    i.src=url;
+  });
+}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-async function readPage(b64,note){for(let t=0;t<6;t++){
-const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+L('key'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:PROMPT}]}],generationConfig:{responseMimeType:'application/json',temperature:0}})});
-if(res.status==429||res.status>=500){note('Waiting for free limit, retry '+(t+1)+'...');await wait(15000*(t+1));continue}
-const j=await res.json();if(!j.candidates)throw new Error(j.error?j.error.message:'No answer');
-const x=j.candidates[0].content.parts[0].text;return JSON.parse(x.slice(x.indexOf('{'),x.lastIndexOf('}')+1))}
-throw new Error('Limit reached, try again later')}
-const st=document.createElement('style');st.textContent='.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid #2a3060;cursor:pointer}.pill{padding:3px 10px;border-radius:99px;font-size:13px;background:#2a3060}.pg{background:var(--ok)}.pr{background:var(--bad)}.sm{font-size:14px;margin-top:6px}';document.head.appendChild(st);
-const TX={hi:{sub:'फ़ोटो से सवाल, बोलकर टेस्ट, और रिवीजन',quiz:'क्विज़',from:'इस सवाल नंबर से शुरू करें',all:'सारे सवाल क्रम से',wrong:'सिर्फ़ गलत वाले',old:'7 दिन से नहीं किए',hands:'हैंड्स-फ़्री वॉइस',start:'शुरू करें',addp:'फ़ोटो जोड़ें (कितनी भी)',setname:'सेट का नाम, जैसे मॉडल पेपर 2025',read:'फ़ोटो पढ़ें',hist:'हिस्ट्री',none:'अभी कुछ नहीं',key:'जेमिनाई एपीआई की',save:'सेव',saved:'सेव हो गया',speak:'बोलकर जवाब दें',stop:'रोकें',next:'अगला',ok:'सही',bad:'गलत',corr:'सही जवाब',book:'किताब में जवाब',ai:'एआई को लगता है',keepb:'किताब वाला रखें',useai:'एआई वाला मानें',done:'टेस्ट पूरा हुआ',score:'स्कोर',home:'होम',noq:'इस चुनाव में कोई सवाल नहीं',needs:'सेट का नाम और फ़ोटो चाहिए',nokey:'पहले चाबी सेव करें',q:'सवाल',tot:'कुल',dn:'किए',ew:'कभी गलत',due:'रिवीजन बाकी',again:'गलत सवाल दोबारा करें',del:'यह सेट हटाएं',sure:'पक्का हटाना है?',unk:'इसका जवाब पता नहीं चला',unclear:'समझ नहीं आया, फिर बोलिए',nov:'इस ब्राउज़र में वॉइस नहीं चलता',prog:'फ़ोटो',stopped:'यहाँ रुका',saved2:'पढ़ी हुई फ़ोटो सेव हैं',total:'कुल सवाल',pw:'गलत वाले करें'},en:{sub:'Questions from photos, spoken tests, revision',quiz:'Quiz',from:'Start from question no',all:'All questions in order',wrong:'Only the wrong ones',old:'Not practised for 7+ days',hands:'Hands-free voice',start:'Start',addp:'Add photos (any number)',setname:'Set name e.g. Model Paper 2025',read:'Read photos',hist:'History',none:'Nothing yet',key:'Gemini API key',save:'Save',saved:'Saved',speak:'Speak answer',stop:'Stop',next:'Next',ok:'Correct',bad:'Wrong',corr:'Correct answer',book:'Book says',ai:'AI thinks',keepb:'Keep the book answer',useai:'Use the AI answer',done:'Test finished',score:'Score',home:'Home',noq:'No questions for this choice',needs:'Set name and photos needed',nokey:'Save your key first',q:'Question',tot:'Total',dn:'Done',ew:'Ever wrong',due:'Due for revision',again:'Redo wrong questions',del:'Delete this set',sure:'Really delete?',unk:'Answer not known',unclear:'Did not catch that, please say again',nov:'Voice is not supported here',prog:'Photo',stopped:'Stopped at',saved2:'Photos already read are saved',total:'Total questions',pw:'Practise wrong ones'}};
-let lang=L('lang')||'hi';const T=k=>TX[lang][k];
-const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-const LET='ABCDEFGH';let Q=[],qi=0,cur='',vm=0,sc=0,tok=0,rec=null,W=[],NM=[];
-const sp=t=>new Promise(r=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=/[\u0900-\u097F]/.test(t)?'hi-IN':'en-IN';u.onend=r;u.onerror=r;speechSynthesis.speak(u)});
-function stopAll(){tok++;speechSynthesis.cancel();if(rec){const r=rec;rec=null;try{r.abort()}catch(e){}}}
-function bookAns(q,s){if(q.a!=null&&q.a>=0&&q.a<q.o.length)return q.a;const k=db.sets[s].key[q.n];if(k){const x=LET.indexOf(String(k).trim().toUpperCase().charAt(0));if(x>=0&&x<q.o.length)return x}return -1}
-function ans(q,s){if(q.fix!=null)return q.fix;const b=bookAns(q,s);if(b>=0)return b;return(q.ai!=null&&q.ai>=0&&q.ai<q.o.length)?q.ai:-1}
-function setLang(v){lang=v;S('lang',v);home()}
-function saveKey(){S('key',$('key').value.trim());alert(T('saved'))}
-function home(){stopAll();vm=0;NM=Object.keys(db.sets);const week=7*864e5;
-const stats=NM.map((n,i)=>{const qs=db.sets[n].qs,hs=qs.map(q=>db.hist[n+'|'+q.n]).filter(Boolean),w=hs.filter(h=>h.w>0).length,due=hs.filter(h=>Date.now()-h.last>week).length,p=qs.length?Math.round(hs.length/qs.length*100):0;
-return `<div class=row onclick=detail(${i})><div style='flex:1'><b>${esc(n)}</b><div class=m>${T('tot')} ${qs.length} · ${T('dn')} ${hs.length} · ${T('ew')} ${w} · ${T('due')} ${due}</div><div class=bar style='margin-top:6px'><i style='width:${p}%'></i></div></div><span>›</span></div>`}).join('');
-app.innerHTML=`<h1>MCQ Trainer</h1><div class=m>${T('sub')}</div>
-<div class=card><button class=g onclick=setLang('hi')>हिंदी</button><button class=g onclick=setLang('en')>English</button></div>
-<div class=card><b>${T('quiz')}</b><select id=qs>${NM.map((n,i)=>`<option value=${i}>${esc(n)}</option>`).join('')}</select>${T('from')}<input id=from type=number value=1><select id=mode><option value=all>${T('all')}</option><option value=wrong>${T('wrong')}</option><option value=old>${T('old')}</option></select><label class=m><input type=checkbox id=hf style='width:auto'> ${T('hands')}</label><br><button onclick=start()>${T('start')}</button></div>
-<div class=card><b>${T('addp')}</b><input id=sn placeholder='${T('setname')}' list=sl><datalist id=sl>${NM.map(n=>`<option value='${esc(n).replace(/'/g,'&#39;')}'>`).join('')}</datalist><input type=file id=ph accept='image/*' multiple><button onclick=imp()>${T('read')}</button><div id=st class=m></div></div>
-<div class=card><b>${T('hist')}</b>${stats||`<div class=m>${T('none')}</div>`}</div>
-<div class=card><b>${T('key')}</b><input id=key type=password placeholder='aistudio.google.com' value='${esc(L('key')||'')}'><button class=g onclick=saveKey()>${T('save')}</button></div>`}
-async function imp(){const n=$('sn').value.trim(),fs=[...$('ph').files];if(!n||!fs.length)return alert(T('needs'));if(!L('key'))return alert(T('nokey'));const s=db.sets[n]=db.sets[n]||{qs:[],key:{}};
-for(let i=0;i<fs.length;i++){const p=T('prog')+' '+(i+1)+'/'+fs.length+': ';$('st').textContent=p;try{const r=await readPage(await shrink(fs[i]),m=>{$('st').textContent=p+m});(r.qs||[]).forEach(q=>{if(!q||!Array.isArray(q.o))return;s.qs=s.qs.filter(x=>x.n!==q.n);s.qs.push(q)});Object.assign(s.key,r.key||{});s.qs.sort((a,b)=>a.n-b.n);save()}catch(e){$('st').textContent=T('stopped')+' '+(i+1)+': '+e.message+'. '+T('saved2');return}}
-home();alert(T('total')+': '+s.qs.length)}
-function detail(i){const n=NM[i],s=db.sets[n];const rows=s.qs.map(q=>{const h=db.hist[n+'|'+q.n],a=ans(q,n),tag=!h?'<span class=pill>–</span>':h.w>0?`<span class='pill pr'>✗ ${h.w}</span>`:`<span class='pill pg'>✓ ${h.r}</span>`;
-return `<div class=row><div style='flex:1'><b>${q.n}.</b> ${esc(String(q.q).slice(0,90))}<div class='m sm'>${a>=0?LET[a]+'. '+esc(q.o[a]):'?'}${h?' · '+new Date(h.last).toLocaleDateString():''}</div></div>${tag}</div>`}).join('');
-app.innerHTML=`<button class=g onclick=home()>‹ ${T('home')}</button><h1>${esc(n)}</h1><button onclick=go(${i},'wrong')>${T('pw')}</button><button onclick=go(${i},'all')>${T('start')}</button><div class=card>${rows}</div><button class=g onclick=delSet(${i})>${T('del')}</button>`}
-function go(i,m){startQ(NM[i],1,m,0)}
-function delSet(i){const n=NM[i];if(!confirm(T('sure')))return;delete db.sets[n];Object.keys(db.hist).forEach(k=>{if(k.startsWith(n+'|'))delete db.hist[k]});save();home()}
-function start(){if(!NM.length)return alert(T('noq'));startQ(NM[+$('qs').value],+$('from').value||0,$('mode').value,$('hf').checked)}
-function startQ(n,f,m,hf){cur=n;const week=7*864e5;Q=db.sets[n].qs.filter(q=>{const h=db.hist[n+'|'+q.n];if(q.n<f)return false;if(m=='wrong')return h&&h.w>0;if(m=='old')return h&&Date.now()-h.last>week;return true}).map(q=>({...q,done:0}));if(!Q.length)return alert(T('noq'));qi=0;sc=0;W=[];vm=hf?1:0;show()}
-function quit(){vm=0;stopAll();home()}
-function retry(){Q=W.map(q=>({...q,done:0}));qi=0;sc=0;W=[];show()}
-function nx(){qi++;show()}
-function show(){stopAll();if(qi>=Q.length){const w=W.length;app.innerHTML=`<div class=card><h1>${T('done')}</h1><div class=q>${T('score')}: ${sc} / ${Q.length}</div>${w?`<button onclick=retry()>${T('again')} (${w})</button>`:''}<button class=g onclick=home()>${T('home')}</button></div>`;sp(T('done')+'. '+sc+' / '+Q.length);return}
-const q=Q[qi],my=++tok;
-app.innerHTML=`<div class=bar><i style='width:${qi/Q.length*100}%'></i></div><div class=m style='margin-top:8px'>${T('q')} ${qi+1}/${Q.length} (${q.n})</div><div class='card q'>${esc(q.q)}</div>`+q.o.map((o,i)=>`<button class=o id=o${i} onclick=pick(${i})>${LET[i]}. ${esc(o)}</button>`).join('')+`<div id=fb></div><button class=g onclick=mic()>🎤 ${T('speak')}</button><button class=g onclick=quit()>${T('stop')}</button>`;
-sp(q.q+'. '+q.o.map((o,i)=>LET[i]+'. '+o).join('. ')).then(()=>{if(vm&&my==tok&&!Q[qi].done)mic()})}
-function pick(i){const q=Q[qi];if(!q||q.done)return;q.done=1;stopAll();const my=++tok,c=ans(q,cur),k=cur+'|'+q.n;let m;
-if(c<0){m=T('unk')}else{const ok=i==c,h=db.hist[k]=db.hist[k]||{r:0,w:0};ok?(h.r++,sc++):(h.w++,W.push(q));h.last=Date.now();save();if($('o'+c))$('o'+c).className='o ok';if(!ok)$('o'+i).className='o bad';m=ok?T('ok'):T('bad')+'। '+T('corr')+' '+LET[c]+', '+q.o[c]}
-const b=bookAns(q,cur);let mm=0;if(b>=0&&q.ai!=null&&q.ai>=0&&q.ai<q.o.length&&q.ai!=b&&q.fix==null){mm=1;m+='। '+T('book')+' '+LET[b]+'. '+T('ai')+' '+LET[q.ai]}
-let h2=`<div class=card>${esc(m)}</div>`;if(mm)h2+=`<button class=g onclick=fixAns(${b})>${T('keepb')}</button><button class=g onclick=fixAns(${q.ai})>${T('useai')}</button>`;
-h2+=`<button onclick=nx()>${T('next')}</button>`;$('fb').innerHTML=h2;
-sp(m).then(()=>{if(vm&&my==tok){qi++;show()}})}
-function fixAns(x){const q=Q[qi];q.fix=x;const o=db.sets[cur].qs.find(z=>z.n==q.n);if(o)o.fix=x;save();alert(T('saved'))}
-function mic(){if(qi>=Q.length||Q[qi].done)return;const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return alert(T('nov'));vm=1;if(rec){try{rec.abort()}catch(e){}}const r=new R(),my=tok;rec=r;r.lang=lang=='hi'?'hi-IN':'en-IN';let got=0;
-const M={a:0,'ए':0,'एक':0,'1':0,one:0,'पहला':0,b:1,'बी':1,bee:1,'दो':1,'2':1,two:1,'दूसरा':1,c:2,'सी':2,see:2,'तीन':2,'3':2,three:2,'तीसरा':2,d:3,'डी':3,'चार':3,'4':3,four:3,'चौथा':3};
-r.onresult=e=>{got=1;const t=e.results[0][0].transcript.toLowerCase();let i=-1;for(const w of t.split(/\s+/)){const x=w.replace(/[.,।]/g,'');if(x in M){i=M[x];break}}if(i>=0&&i<Q[qi].o.length)pick(i);else sp(T('unclear')).then(()=>{if(vm&&my==tok)mic()})};
-r.onerror=e=>{if(e.error=='not-allowed'||e.error=='service-not-allowed'){vm=0;alert(T('nov'))}};
-r.onend=()=>{if(!got&&vm&&rec===r&&my==tok&&!Q[qi].done)setTimeout(()=>{if(rec===r&&my==tok)mic()},400)};
-try{r.start()}catch(e){}}
-home();
-</script></body></html>
+async function readPage(b64,gen,note){
+  let why='';
+  for(let i=0;i<5;i++){
+    try{
+      const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(get('model','gemini-3.5-flash-lite'))+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':get('key','')},
+        body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:prompt_(gen)}]}],generationConfig:{temperature:0,responseMimeType:'application/json'}})});
+      const j=await res.json();
+      if(!res.ok){why=j.error?j.error.message:res.status;if(res.status!=429&&res.status<500){const e=new Error(why);e.fatal=true;throw e}}
+      else{
+        const x=j.candidates[0].content.parts.map(p=>p.text||'').join('');
+        return JSON.parse(x.slice(x.indexOf('{'),x.lastIndexOf('}')+1));
+      }
+    }catch(e){if(e.fatal)throw e;why=e.message}
+    if(i<4){note(t('रुककर दोबारा कोशिश ','Waiting, retry ')+(i+1));await wait(15000*(i+1))}
+  }
+  throw new Error(why);
+}
+const norm=s=>String(s).toLowerCase().replace(/\s+/g,'');
+function merge(s,r){
+  for(const x of r.qs||[]){
+    if(!x||!x.q||!Array.isArray(x.o)||x.o.length<2)continue;
+    const old=s.qs.find(q=>norm(q.q)==norm(x.q)&&norm(q.o.join())==norm(x.o.join()));
+    const num=v=>v==null||v===''?null:Number(v);
+    const q={n:Number(x.n)||s.qs.length+1,q:String(x.q),o:x.o.map(String),a:num(x.a),ai:num(x.ai),gen:!!x.gen};
+    if(q.gen&&!old)q.n=s.qs.reduce((m,z)=>Math.max(m,z.n),0)+1;
+    if(old)Object.assign(old,q,{n:old.n});else s.qs.push({...q,id:newId(),h:null});
+  }
+  Object.assign(s.key,r.key||{});
+  s.qs.sort((a,b)=>a.n-b.n);
+}
+function note(m){status=m;const el=$('st');if(el)el.textContent=m}
+async function imp(){
+  if(busy)return alert(t('अभी पढ़ना चल रहा है','Already reading'));
+  const name=$('sn').value.trim(), files=[...$('ph').files], gen=$('gen').checked;
+  if(!name||!files.length)return alert(t('सेट का नाम और फ़ोटो चाहिए','Set name and photos needed'));
+  if(!get('key',''))return alert(t('पहले नीचे चाबी सेव करें','Save your key first'));
+  const s=SETS[name]||(SETS[name]=newSet(name));
+  busy=true; let failed=0, last='';
+  try{
+    for(let i=0;i<files.length;i++){
+      const f=files[i], sig=f.name+'|'+f.size, p=t('फ़ोटो ','Photo ')+(i+1)+'/'+files.length+': ';
+      if(s.files.includes(sig))continue;
+      note(p+t('पढ़ रहा है...','reading...'));
+      try{merge(s,await readPage(await shrink(f),gen,m=>note(p+m)));s.files.push(sig);await saveSet(s)}
+      catch(e){failed++;last=e.message;if(e.fatal)break}
+    }
+  }finally{busy=false}
+  status=failed?t('कुछ फ़ोटो नहीं पढ़ी गईं। वही फ़ोटो दोबारा डालें, पढ़ी हुई छूट जाएँगी। कारण: ','Some photos were not read. Select them again; finished ones are skipped. Reason: ')+last:t('हो गया। इस सेट में कुल सवाल: ','Done. Questions in this set: ')+s.qs.length;
+  if($('sn'))home();
+  alert(status);
+}
+
+/* ---------- history ---------- */
+function detail(i){
+  stopAll(); const name=NM[i], s=SETS[name];
+  const at=s.qs.findIndex(q=>q.id==s.pos);
+  app.innerHTML=`<button class="g" onclick="home()">‹ ${t('होम','Home')}</button><h1>${esc(name)}</h1>
+  <div class="card"><label class="m"><input type="checkbox" style="width:auto" ${hands?'checked':''} onchange="hands=this.checked;put('hands',hands)"> ${t('हैंड्स-फ़्री वॉइस','Hands-free voice')}</label>
+  ${at>0?`<button class="w" onclick="startSet(${i},'resume')">${t('जहाँ छोड़ा था वहीं से','Continue')} (${at+1}/${s.qs.length})</button>`:''}
+  <button class="w" onclick="startSet(${i},'all')">${t('शुरू से','Start from beginning')}</button>
+  <input id="from" type="number" placeholder="${t('या सवाल नंबर लिखें','Or type a question number')}"><button class="w g" onclick="startSet(${i},'from')">${t('इस नंबर से','Start at number')}</button>
+  <button class="w g" onclick="startSet(${i},'wrong')">${t('इस सेट के गलत सवाल','Wrong ones in this set')} (${s.qs.filter(isBad).length})</button></div>
+  <div class="card">${s.qs.map(q=>row(s,q)).join('')||'-'}</div>
+  <button class="g" onclick="delSet(${i})">${t('यह सेट हटाएँ','Delete this set')}</button>`;
+}
+function row(s,q){
+  const a=ans(q,s), h=q.h;
+  return `<div class="row"><b>${q.n}.</b> ${esc(q.q)}<div class="m">${a>=0?LET[a]+'. '+esc(q.o[a]):'?'}<br>${h?`✓ ${h.r} · ✗ ${h.w} · ${new Date(h.last).toLocaleDateString('en-IN')}`:t('अभी नहीं किया','Not tried')}</div></div>`;
+}
+function wrongList(){
+  const list=collect(NM,q=>q.h&&q.h.w>0);
+  app.innerHTML=`<button class="g" onclick="home()">‹ ${t('होम','Home')}</button><h1>${t('गलत सवाल','Wrong questions')} (${list.length})</h1>
+  <button class="w" onclick="run(collect(NM,q=>q.h&&q.h.w>0))">${t('इन सबका टेस्ट लो','Test all of these')}</button>
+  <div class="card">${list.map(x=>`<div class="m">${esc(x.s.name)}</div>`+row(x.s,x.q)).join('')||'-'}</div>`;
+}
+async function delSet(i){
+  if(!confirm(t('सवाल और हिस्ट्री दोनों मिट जाएँगे। पक्का?','Questions and history will be deleted. Sure?')))return;
+  const name=NM[i];
+  await new Promise(ok=>{const x=idb.transaction('sets','readwrite');x.objectStore('sets').delete(name);x.oncomplete=ok});
+  delete SETS[name]; home();
+}
+
+/* ---------- quiz ---------- */
+let Q=[], qi=0, score=0, ordered=false;
+function startSet(i,mode){
+  const s=SETS[NM[i]]; let list=collect([NM[i]],mode=='wrong'?isBad:()=>true);
+  if(mode=='resume')list=list.slice(Math.max(0,list.findIndex(x=>x.q.id==s.pos)));
+  if(mode=='from'){const v=Number($('from').value);list=list.filter(x=>x.q.n>=v)}
+  run(list,mode!='wrong');
+}
+function startAll(mode){run(collect(NM,mode=='due'?isDue:isBad))}
+function run(list,inOrder){
+  if(!list.length)return alert(t('इसमें कोई सवाल नहीं','No questions here'));
+  Q=list.map(x=>({s:x.s,q:x.q,done:null}));qi=0;score=0;ordered=!!inOrder;show();
+}
+function keepPlace(){
+  if(!ordered)return;
+  const it=Q[qi]; if(!it)return;
+  const next=it.done!=null?Q[qi+1]:it;
+  it.s.pos=next?next.q.id:null; saveSet(it.s);
+}
+function show(){
+  stopAll();
+  if(qi>=Q.length){
+    const wrong=Q.filter(x=>x.done===false);
+    app.innerHTML=`<div class="card"><h1>${t('टेस्ट पूरा हुआ','Finished')}</h1><div class="q">${t('सही','Correct')}: ${score} / ${Q.length}</div>
+    ${wrong.length?`<button class="w" id="redo">${t('गलत वाले दोबारा','Redo wrong ones')} (${wrong.length})</button>`:''}<button class="w g" onclick="home()">${t('होम','Home')}</button></div>`;
+    if(wrong.length)$('redo').onclick=()=>run(wrong);
+    say(t('टेस्ट पूरा हुआ। सही जवाब ','Finished. Correct ')+score);return;
+  }
+  keepPlace();
+  const {q,s}=Q[qi], my=tok;
+  app.innerHTML=`<div class="m">${t('सवाल','Question')} ${qi+1}/${Q.length} · ${esc(s.name)} · no. ${q.n}${q.gen?' · '+t('AI का बनाया','made by AI'):''}</div><div class="bar"><i style="width:${qi/Q.length*100}%"></i></div>
+  <div class="card q">${esc(q.q)}</div>${q.o.map((o,i)=>`<button class="o" id="o${i}" onclick="pick(${i})">${LET[i]}. ${esc(o)}</button>`).join('')}<div id="fb"></div>
+  <button class="g" onclick="mic()">🎤 ${t('बोलें','Speak')}</button><button class="g" onclick="repeat()">🔊 ${t('फिर सुनें','Repeat')}</button><button class="g" onclick="next()">${t('अगला','Next')}</button><button class="g" onclick="home()">${t('रोकें','Stop')}</button>`;
+  say(q.q+'। '+q.o.map((o,i)=>LET[i]+'. '+o).join('। ')).then(()=>{if(hands&&my==tok)mic()});
+}
+function next(){qi++;show()}
+function repeat(){const {q}=Q[qi];stopAll();const my=tok;say(q.q+'। '+q.o.map((o,i)=>LET[i]+'. '+o).join('। ')).then(()=>{if(hands&&my==tok&&Q[qi].done==null)mic()})}
+function pick(i){
+  const it=Q[qi]; if(!it||it.done!=null)return;
+  const {q,s}=it, c=ans(q,s);
+  stopAll(); const my=tok;
+  it.pick=i;
+  if(c<0){$('fb').innerHTML=`<div class="card">${t('इसका जवाब पता नहीं। सही विकल्प चुनें:','Answer unknown. Choose the right option:')}<br>${q.o.map((o,j)=>`<button class="g" onclick="setFix(${j})">${LET[j]}</button>`).join('')}</div>`;return}
+  const ok=i==c; it.done=ok; if(ok)score++;
+  it.prev=q.h?{...q.h}:null; record(q,ok); keepPlace(); saveSet(s);
+  $('o'+c).classList.add('ok'); if(!ok)$('o'+i).classList.add('bad');
+  let msg=ok?t('सही','Correct'):t('गलत। सही जवाब ','Wrong. Correct answer ')+LET[c]+', '+q.o[c];
+  const b=bookAns(q,s), differ=!valid(q,q.fix)&&b>=0&&valid(q,q.ai)&&q.ai!=b;
+  if(differ)msg+=t(`। ध्यान दें, किताब में ${LET[b]} है पर एआई को ${LET[q.ai]} लगता है`,`. Note: the book says ${LET[b]} but AI thinks ${LET[q.ai]}`);
+  const src=valid(q,q.fix)?t('आपका चुना जवाब','Your choice'):q.gen?t('AI का बनाया सवाल, किताब से मिला लें','Made by AI, please check the book'):b>=0?t('किताब से','From the book'):t('AI का जवाब, किताब से मिला लें','AI answer, please check the book');
+  $('fb').innerHTML=`<div class="card">${esc(msg)}<div class="m">${src}</div></div>
+  ${differ?`<button class="g" onclick="setFix(${b})">${t('किताब वाला रखो','Keep book')}</button><button class="g" onclick="setFix(${q.ai})">${t('AI वाला रखो','Use AI')}</button>`:''}
+  <div class="m">${t('सही जवाब बदलें:','Change correct answer:')}</div>${q.o.map((o,j)=>`<button class="g" onclick="setFix(${j})">${LET[j]}</button>`).join('')}`;
+  say(msg).then(()=>{if(hands&&!differ&&my==tok)next()});
+}
+async function setFix(j){
+  const it=Q[qi], {q,s}=it; stopAll(); q.fix=j;
+  if(it.done==null){pick(it.pick);return}
+  const ok=it.pick==j; score+=ok-it.done; it.done=ok;
+  q.h=it.prev?{...it.prev}:null; record(q,ok); await saveSet(s);
+  q.o.forEach((o,x)=>{const c=$('o'+x).classList;c.remove('ok','bad');if(x==j)c.add('ok');else if(x==it.pick)c.add('bad')});
+  alert(t('सही जवाब सेव हुआ: ','Saved answer: ')+LET[j]);
+}
+
+(async()=>{
+  try{await openDB();await migrate();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();home()}
+  catch(e){app.textContent='Error: '+e.message}
+})();
+</script>
+</body>
+</html>
